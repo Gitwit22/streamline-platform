@@ -27,7 +27,14 @@ import { resolveCohostRoomPermissions } from "../lib/rolePermissions";
 import { roleToParticipantPermission, applyPresenceModeToGrant, toLiveKitTrackSourceNumber } from "../lib/livekitPermissions";
 import { isValidPresenceMode, normalizePresenceMode, buildPresenceMetadata, type PresenceMode } from "../lib/presenceMode";
 import { getEffectiveEntitlements } from "../lib/effectiveEntitlements";
-import { getPlatformFlag, resolveGuestCap, serializeEntitlements, toLegacyEntitlementsPayload } from "../lib/entitlements";
+import {
+  getPlatformFlag,
+  getPlatformFlags,
+  resolveGuestCap,
+  serializeEntitlements,
+  toLegacyEntitlementsPayload,
+  toPlatformFlagsPayload,
+} from "../lib/entitlements";
 import { isAdmin } from "../middleware/adminAuth";
 import { resolveHostName } from "../lib/resolveHostName";
 import { logDelegatedRoomAction, resolveOwnerActingContext } from "../lib/collaborators";
@@ -1284,6 +1291,15 @@ router.post("/rooms/:roomId/token", async (req: any, res) => {
     }
 
     const ownerEntitlements = user ? await getEffectiveEntitlements(ownerId || user.uid) : null;
+    // Platform switches (same wire shape as /api/account/me) so the room can
+    // show switch-gated tools (Media, Mixer) as soon as it has a token. Never
+    // fails the mint: without them the client keeps the flags it has.
+    let platformFlagsPayload: ReturnType<typeof toPlatformFlagsPayload> | null = null;
+    try {
+      platformFlagsPayload = toPlatformFlagsPayload(ownerEntitlements?.platformFlags ?? (await getPlatformFlags()));
+    } catch (e: any) {
+      console.warn("[room token] platform flags unavailable", { error: e?.message || String(e) });
+    }
     if (isDelegatedProducer && user) {
       await logDelegatedRoomAction({
         actedByUid: user.uid,
@@ -1340,6 +1356,7 @@ router.post("/rooms/:roomId/token", async (req: any, res) => {
       // Back-compat shape + canonical engine shape (null = unlimited).
       effectiveEntitlements: ownerEntitlements ? toLegacyEntitlementsPayload(ownerEntitlements) : null,
       entitlements: ownerEntitlements ? serializeEntitlements(ownerEntitlements) : null,
+      ...(platformFlagsPayload ? { platformFlags: platformFlagsPayload } : {}),
       actingContext: user
         ? {
             ownerUid: ownerId || user.uid,
