@@ -18,6 +18,7 @@ import { useEffect } from "react";
 import { useRoomContext } from "@livekit/components-react";
 import { RoomEvent, Track, TrackEvent, type LocalAudioTrack } from "livekit-client";
 import { getMixer } from "../../lib/mixerInstance";
+import { UNKNOWN_PUBLISH } from "../../lib/audioLevels";
 
 export const HOST_RAW_MIC_KEY = "host-raw-mic";
 
@@ -35,6 +36,19 @@ export function useMixerBroadcast(): void {
     const micTrack = (): LocalAudioTrack | null => {
       const pub = room.localParticipant?.getTrackPublication(Track.Source.Microphone);
       return (pub?.track as LocalAudioTrack | undefined) ?? null;
+    };
+
+    // Tell the mixer's Levels panel what is really published as the host
+    // mic, so "on stream" reflects the room, not just the mixer's switches.
+    const report = () => {
+      if (disposed) return;
+      const pub = room.localParticipant?.getTrackPublication(Track.Source.Microphone);
+      const published = pub?.track?.mediaStreamTrack ?? null;
+      mixer.setStreamPublishState({
+        micPublished: !!published,
+        carriesMix: !!published && mixer.isMixerOutputTrack(published),
+        muted: !!pub?.isMuted,
+      });
     };
 
     const onRestarted = () => schedule();
@@ -81,7 +95,10 @@ export function useMixerBroadcast(): void {
 
     // Serialize swaps; events can arrive in bursts.
     const schedule = () => {
-      syncing = syncing.then(sync, sync);
+      syncing = syncing.then(sync, sync).then(report, report);
+    };
+    const onLocalMute = (_pub: unknown, participant: unknown) => {
+      if (participant === room.localParticipant) report();
     };
 
     schedule();
@@ -95,9 +112,14 @@ export function useMixerBroadcast(): void {
     });
     room.on(RoomEvent.LocalTrackPublished, schedule);
     room.on(RoomEvent.LocalTrackUnpublished, schedule);
+    room.on(RoomEvent.TrackMuted, onLocalMute);
+    room.on(RoomEvent.TrackUnmuted, onLocalMute);
 
     return () => {
       disposed = true;
+      room.off(RoomEvent.TrackMuted, onLocalMute);
+      room.off(RoomEvent.TrackUnmuted, onLocalMute);
+      mixer.setStreamPublishState(UNKNOWN_PUBLISH);
       offBroadcast();
       offInit();
       room.off(RoomEvent.LocalTrackPublished, schedule);
