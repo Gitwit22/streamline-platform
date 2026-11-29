@@ -97,7 +97,11 @@ const DEFAULT_BUS_STATE: Record<BusId, BusState> = {
     muted: false,
     solo: false,
     duckingPriority: 2,
-    outputs: { monitor: true, program: true, stream: true },
+    // Monitor off: hearing your own mic back through the browser lags, can
+    // feed back through speakers, and kept playing while muted from the
+    // toolbar (the raw mic stays live under "Send mix to stream"). Tick the
+    // Monitor column to hear yourself.
+    outputs: { monitor: false, program: true, stream: true },
   },
   screenShareBus: {
     gain: 0.85,
