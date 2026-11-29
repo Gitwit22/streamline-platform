@@ -52,6 +52,8 @@ import {
   type JoinPageBranding,
   parseJoinPagePresence,
   presenceDowngradeNotice,
+  initialPresenceMode,
+  PRESENCE_STORAGE_KEY,
   readShareToken,
   resolveRoomPermissions,
   storeShareToken,
@@ -1371,13 +1373,15 @@ function LiveKitShell({
   const [roomOptions] = useState(() => buildRoomOptions(capturePresetId || readCachedRoomPreset(roomId)));
   // What to publish on connect: the pre-join choices, never more than the
   // room allows. Memoized on primitives so the prop identity is stable.
+  // Invisible hosts have no publish rights, so never try to publish for them.
+  const canPublishOnConnect = !isAudience && presenceMode !== "invisible";
   const audioCapture = useMemo(
-    () => captureOptionFor(!isAudience && !controlsAudioBlocked, preJoinChoices?.audioEnabled, preJoinChoices?.audioDeviceId),
-    [isAudience, controlsAudioBlocked, preJoinChoices?.audioEnabled, preJoinChoices?.audioDeviceId],
+    () => captureOptionFor(canPublishOnConnect && !controlsAudioBlocked, preJoinChoices?.audioEnabled, preJoinChoices?.audioDeviceId),
+    [canPublishOnConnect, controlsAudioBlocked, preJoinChoices?.audioEnabled, preJoinChoices?.audioDeviceId],
   );
   const videoCapture = useMemo(
-    () => captureOptionFor(!isAudience && !controlsVideoBlocked, preJoinChoices?.videoEnabled, preJoinChoices?.videoDeviceId),
-    [isAudience, controlsVideoBlocked, preJoinChoices?.videoEnabled, preJoinChoices?.videoDeviceId],
+    () => captureOptionFor(canPublishOnConnect && !controlsVideoBlocked, preJoinChoices?.videoEnabled, preJoinChoices?.videoDeviceId),
+    [canPublishOnConnect, controlsVideoBlocked, preJoinChoices?.videoEnabled, preJoinChoices?.videoDeviceId],
   );
   const mediaRootRef = useRef<HTMLDivElement | null>(null);
 
@@ -1813,15 +1817,14 @@ function RoomPage() {
   });
   const roomTokenMintInFlightRef = useRef(false);
 
-  // Presence mode: passed from Join page via route state or localStorage
+  // Presence mode: the Join page's explicit choice (route state) wins; the
+  // remembered value only covers a reload or a direct link.
   const [presenceMode, setPresenceMode] = useState<"normal" | "invisible">(() => {
-    const fromState = (location.state as any)?.presenceMode;
-    if (fromState === "silent" || fromState === "invisible") return "invisible";
+    let remembered: string | null = null;
     try {
-      const stored = localStorage.getItem("sl_presence_mode");
-      if (stored === "silent" || stored === "invisible") return "invisible";
+      remembered = localStorage.getItem(PRESENCE_STORAGE_KEY);
     } catch { /* ignore */ }
-    return "normal";
+    return initialPresenceMode((location.state as any)?.presenceMode, remembered);
   });
   const [roomGateStatus, setRoomGateStatus] = useState<"unknown" | "idle" | "live" | "blocked">("unknown");
   const roomGatePollRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -3029,7 +3032,7 @@ function RoomPage() {
             setPresenceMode(granted);
             if (granted === "normal") {
               try {
-                localStorage.removeItem("sl_presence_mode");
+                localStorage.removeItem(PRESENCE_STORAGE_KEY);
               } catch {
                 // ignore
               }
@@ -5691,6 +5694,16 @@ function RoomPage() {
 
             {(isHost || isCohost) && !isViewer && roomId && (
               <ViewerStatsChip roomId={roomId} roomAccessToken={roomAccessToken} />
+            )}
+
+            {presenceMode === "invisible" && (
+              <span
+                data-testid="invisible-mode-chip"
+                title="You joined in invisible mode: guests and viewers can't see you, and your camera and mic stay off. To appear, leave and start the room again with Regular selected."
+                className="text-xs font-semibold px-2 py-1 rounded border border-purple-400/60 bg-purple-500/15 text-purple-200 whitespace-nowrap"
+              >
+                Invisible mode
+              </span>
             )}
 
             {canManageStream && (
