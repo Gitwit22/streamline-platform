@@ -9,6 +9,9 @@ import {
   normalizePublicRoomInfo,
   parseJoinPagePresence,
   presenceDowngradeNotice,
+  initialPresenceMode,
+  rememberHostPresence,
+  PRESENCE_STORAGE_KEY,
   readShareToken,
   resolveRoomPermissions,
   storeShareToken,
@@ -149,5 +152,31 @@ describe("misc helpers", () => {
     expect(presenceDowngradeNotice("invisible", "invisible")).toBeNull();
     expect(presenceDowngradeNotice("normal", "normal")).toBeNull();
     expect(presenceDowngradeNotice("invisible", undefined)).toBeNull();
+  });
+});
+
+describe("host presence mode", () => {
+  beforeEach(() => localStorage.clear());
+
+  it("an explicit Regular choice beats a stale remembered invisible (regression: HLS saved-room start)", () => {
+    expect(initialPresenceMode("normal", "invisible")).toBe("normal");
+  });
+
+  it("an explicit invisible choice is honored, legacy 'silent' included", () => {
+    expect(initialPresenceMode("invisible", null)).toBe("invisible");
+    expect(initialPresenceMode("silent", null)).toBe("invisible");
+  });
+
+  it("falls back to the remembered value only when no choice was passed (reload / direct link)", () => {
+    expect(initialPresenceMode(undefined, "invisible")).toBe("invisible");
+    expect(initialPresenceMode(undefined, null)).toBe("normal");
+    expect(initialPresenceMode("garbage", "garbage")).toBe("normal");
+  });
+
+  it("remembers invisible and forgets it when Regular is chosen", () => {
+    rememberHostPresence("invisible");
+    expect(localStorage.getItem(PRESENCE_STORAGE_KEY)).toBe("invisible");
+    rememberHostPresence("normal");
+    expect(localStorage.getItem(PRESENCE_STORAGE_KEY)).toBeNull();
   });
 });

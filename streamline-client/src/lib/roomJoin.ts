@@ -257,3 +257,33 @@ export function presenceDowngradeNotice(
   if (!g || g === "invisible" || g === "silent") return null;
   return "Invisible mode isn't available for this room, so you joined visibly.";
 }
+
+export type HostPresenceMode = "normal" | "invisible";
+export const PRESENCE_STORAGE_KEY = "sl_presence_mode";
+
+function asPresence(v: unknown): HostPresenceMode | null {
+  if (v === "invisible" || v === "silent") return "invisible";
+  if (v === "normal") return "normal";
+  return null;
+}
+
+/**
+ * Presence mode the room page starts with. An explicit choice passed from
+ * the Join page wins (including "normal"); the remembered value is only a
+ * fallback for a reload or a direct link. Before, an explicit "normal" fell
+ * through to a stale remembered "invisible", so a host who once joined
+ * invisibly started later saved (HLS) rooms invisible without choosing it.
+ */
+export function initialPresenceMode(fromRouteState: unknown, remembered: unknown): HostPresenceMode {
+  return asPresence(fromRouteState) ?? (asPresence(remembered) === "invisible" ? "invisible" : "normal");
+}
+
+/** Remembers the host's choice for reloads (only invisible is stored). */
+export function rememberHostPresence(mode: HostPresenceMode): void {
+  try {
+    if (mode === "invisible") localStorage.setItem(PRESENCE_STORAGE_KEY, mode);
+    else localStorage.removeItem(PRESENCE_STORAGE_KEY);
+  } catch {
+    // Not remembered for a reload; the route state still carries it.
+  }
+}

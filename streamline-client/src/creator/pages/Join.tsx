@@ -25,6 +25,7 @@ import {
   type CollaboratorsPayload,
   type LinkedOwnerAccount,
 } from "../../lib/producerDelegation";
+import { rememberHostPresence } from "../../lib/roomJoin";
 
 
 type SavedEmbedSummary = {
@@ -626,8 +627,11 @@ export default function Join() {
           localStorage.setItem("sl_last_room", selected?.label || roomLabel || savedRoomId);
           localStorage.setItem("sl_last_room_ts", String(Date.now()));
           localStorage.setItem("sl_current_role", "host");
+          // Same as Create New Room: the picker decides, and a stale
+          // remembered "invisible" can't carry over into this session.
+          rememberHostPresence(hostPresenceMode);
 
-          nav(`/room/${encodeURIComponent(savedRoomId)}`);
+          nav(`/room/${encodeURIComponent(savedRoomId)}`, { state: { presenceMode: hostPresenceMode } });
           return;
         }
 
@@ -693,11 +697,7 @@ export default function Join() {
         localStorage.setItem("sl_last_room", livekitRoomName);
         localStorage.setItem("sl_last_room_ts", String(Date.now()));
         localStorage.setItem("sl_current_role", "host");
-        if (hostPresenceMode !== "normal") {
-          localStorage.setItem("sl_presence_mode", hostPresenceMode);
-        } else {
-          localStorage.removeItem("sl_presence_mode");
-        }
+        rememberHostPresence(hostPresenceMode);
 
         if (selectedOwnerUid && selectedOwner) {
           setSelectedOwnerContext({
