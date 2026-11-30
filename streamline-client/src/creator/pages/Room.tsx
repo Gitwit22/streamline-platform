@@ -6075,6 +6075,8 @@ function RoomPage() {
             open={showAudioDeck}
             onClose={() => setShowAudioDeck(false)}
             onOpenMixer={() => setShowMixer(true)}
+            roomId={roomId || undefined}
+            roomAccessToken={roomAccessToken || undefined}
           />
           <AudioDropOverlay onDropped={() => setShowAudioDeck(true)} />
         </>

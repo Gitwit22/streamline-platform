@@ -180,6 +180,16 @@ MAINTENANCE_JOBS_URL=https://<backend>/api/maintenance/jobs/run-due
 # (or MAINTENANCE_BASE_URL=https://<backend>; the legacy MAINTENANCE_EXPIRE_URL's origin is also accepted)
 ```
 
+### 8b. Room stream media (Cloudflare Stream) — optional
+```bash
+CLOUDFLARE_ACCOUNT_ID=<32-char account id>      # Cloudflare dashboard > Account home > Account ID
+CLOUDFLARE_STREAM_API_TOKEN=<api token>         # My Profile > API Tokens > Create: Account > Stream > Edit
+```
+Powers Settings → HLS → **Stream media** (per-room videos uploaded straight to Cloudflare
+Stream, converted to adaptive HLS, played on stage from the room's Media panel). Stream
+must be enabled on the account (Stream subscription). Without these the panel says
+"not set up" and nothing else changes. `GET /api/health/ready` lists them under `media`.
+
 ### 9. Email (Resend): password reset, email confirmation, guest ticket codes
 ```bash
 EMAIL_PROVIDER=resend

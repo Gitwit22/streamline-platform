@@ -90,6 +90,13 @@ services:
       - key: R2_USER_SECRET_ACCESS_KEY
         sync: false
 
+      # Room stream media (Settings -> HLS -> Stream media) on Cloudflare Stream.
+      # Token needs Account > Stream > Edit. Optional: without them the feature is off.
+      - key: CLOUDFLARE_ACCOUNT_ID
+        sync: false
+      - key: CLOUDFLARE_STREAM_API_TOKEN
+        sync: false
+
       # R2 names the code actually reads (lib/storageClient.ts). The
       # R2_BUCKET_NAME / R2_*_ACCESS_KEY_ID keys above are not read by the code;
       # they're kept so a blueprint sync never touches existing values.

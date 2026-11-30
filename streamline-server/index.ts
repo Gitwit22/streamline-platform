@@ -39,6 +39,7 @@ import roomsRenameRoutes from "./routes/roomsRename";
 import audioDeckRoutes from "./routes/audioDeck";
 import mediaVideosRoutes from "./routes/mediaVideos";
 import { brandAssetsPublicRouter, brandAssetsUploadRouter } from "./routes/brandAssets";
+import roomStreamMediaRoutes from "./routes/roomStreamMedia";
 import editingRoutes from "./routes/editing";
 import projectsRoutes from "./routes/projects";
 import myContentRoutes from "./routes/myContent";
@@ -362,6 +363,8 @@ app.use("/api/rooms", roomsHlsConfigRoutes);
 app.use("/api/rooms", roomBrandKitRouter);
 // Live lower thirds + banners (host / cohost with canLayout)
 app.use("/api/rooms", roomsGraphicsRoutes);
+// Room stream media (Cloudflare Stream): Settings -> HLS uploads, in-room playback
+app.use("/api/rooms", roomStreamMediaRoutes);
 // Room display name (owner only): PUT /api/rooms/:roomId/display-name
 app.use("/api/rooms", roomsRenameRoutes);
 // Channel viewer access mode (public/registered/subscriber/pay_per_view/private)

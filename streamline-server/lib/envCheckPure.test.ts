@@ -27,6 +27,8 @@ const FULL: Record<string, string> = {
   ROOM_ACCESS_TOKEN_SECRET: "r",
   SUPPORT_TICKET_HASH_SALT: "h",
   HLS_PLAYBACK_SECRET: "p".repeat(32),
+  CLOUDFLARE_ACCOUNT_ID: "df4e3cd2d3e39008194313b377227e8d",
+  CLOUDFLARE_STREAM_API_TOKEN: "cf_x",
   RESEND_API_KEY: "re_x",
   EMAIL_FROM_ADDRESS: "no-reply@example.com",
   EMAIL_PROVIDER: "resend",
@@ -93,4 +95,14 @@ test("checkEnv: email + hooks flags must be switched on, not just present", () =
   assert.ok(names.includes("EMAIL_PROVIDER"));
   assert.ok(names.includes("STREAMLINE_HOOKS_ENABLED"));
   assert.equal(r.ok, true, "recommended only: readiness stays 200");
+});
+
+test("checkEnv: missing Cloudflare Stream vars are recommended (media), never blocking", () => {
+  const { CLOUDFLARE_ACCOUNT_ID: _a, CLOUDFLARE_STREAM_API_TOKEN: _t, ...rest } = FULL;
+  const r = checkEnv(rest);
+  assert.equal(r.ok, true);
+  const media: string[] = JSON.stringify(r).match(/CLOUDFLARE_[A-Z_]+/g) ?? [];
+  assert.ok(media.includes("CLOUDFLARE_ACCOUNT_ID") && media.includes("CLOUDFLARE_STREAM_API_TOKEN"));
+  const bad = checkEnv({ ...FULL, CLOUDFLARE_ACCOUNT_ID: "not-an-id" });
+  assert.ok(JSON.stringify(bad).includes("32-character Cloudflare account id"));
 });

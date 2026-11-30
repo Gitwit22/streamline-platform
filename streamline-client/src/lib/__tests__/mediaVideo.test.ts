@@ -4,6 +4,7 @@ import {
   VideoDeck,
   isVideoFile,
   videoNameFromFile,
+  type HlsHandle,
   type StageHandle,
   type StagePublisher,
   type VideoPersistence,
@@ -34,6 +35,7 @@ class FakeVideo extends EventTarget {
   });
   load = vi.fn();
   remove = vi.fn();
+  canPlayType = vi.fn(() => "");
   removeAttribute = vi.fn((name: string) => {
     if (name === "src") this.src = "";
   });
@@ -46,7 +48,12 @@ function fakeTrack(kind: "video" | "audio") {
   return { kind, stop: vi.fn(), contentHint: "" } as unknown as MediaStreamTrack & { stop: ReturnType<typeof vi.fn> };
 }
 
-function setup(opts: { capture?: "ok" | "unsupported" | "no-video" } = {}) {
+function setup(
+  opts: {
+    capture?: "ok" | "unsupported" | "no-video";
+    attachHls?: (el: HTMLVideoElement, url: string, onFatal: () => void) => Promise<HlsHandle>;
+  } = {},
+) {
   const audioTrack = fakeTrack("audio");
   const gain = { gain: { value: 1 }, connect: vi.fn(), disconnect: vi.fn() };
   const ctx = {
@@ -80,6 +87,7 @@ function setup(opts: { capture?: "ok" | "unsupported" | "no-video" } = {}) {
     },
     createObjectUrl: (f) => `blob:${f.name}`,
     revokeObjectUrl: vi.fn(),
+    attachHls: opts.attachHls,
   });
 
   const handles: Array<StageHandle & { unpublish: ReturnType<typeof vi.fn> }> = [];
@@ -319,5 +327,75 @@ describe("VideoDeck list + persistence", () => {
     s.deck.setLoop(false);
     await s.deck.flushSave();
     expect(s.persistence.save).toHaveBeenCalledWith({ videos: [{ assetId: "gone", name: "Old", volume: 1 }], loop: false });
+  });
+});
+
+describe("room stream media (external sources, HLS)", () => {
+  const manifest = "https://customer-abc.cloudflarestream.com/TOKEN/manifest/video.m3u8";
+
+  function hlsSetup(opts: { fail?: boolean } = {}) {
+    const handles: Array<{ destroy: ReturnType<typeof vi.fn> }> = [];
+    let fatal: (() => void) | null = null;
+    const attachHls = vi.fn(async (_el: HTMLVideoElement, _url: string, onFatal: () => void) => {
+      if (opts.fail) throw new Error("manifest 403");
+      fatal = onFatal;
+      const h = { destroy: vi.fn() };
+      handles.push(h);
+      return h;
+    });
+    const s = setup({ attachHls });
+    s.deck.attachPublisher(s.publisher);
+    return { ...s, attachHls, hlsHandles: handles, fatal: () => fatal?.() };
+  }
+
+  it("plays an HLS source through the HLS loader and publishes it, named on stage", async () => {
+    const s = hlsSetup();
+    await s.deck.playExternalOnStage({ id: "room:m1", name: "Intro", url: manifest });
+    expect(s.attachHls).toHaveBeenCalledWith(expect.anything(), manifest, expect.any(Function));
+    expect(s.videos[0].src).toBe(""); // not set directly: hls.js feeds the element
+    expect(s.publisher.publish).toHaveBeenCalledTimes(1);
+    expect(s.deck.getState()).toMatchObject({ stage: "live", currentId: "room:m1", stageName: "Intro" });
+  });
+
+  it("taking it off stage tears down the HLS player", async () => {
+    const s = hlsSetup();
+    await s.deck.playExternalOnStage({ id: "room:m1", name: "Intro", url: manifest });
+    await s.deck.stop();
+    expect(s.hlsHandles[0].destroy).toHaveBeenCalled();
+    expect(s.deck.getState()).toMatchObject({ stage: "off", stageName: null });
+  });
+
+  it("retries once with a fresh signed URL when the first fails", async () => {
+    const s = hlsSetup();
+    s.attachHls.mockRejectedValueOnce(new Error("token expired"));
+    const refreshUrl = vi.fn(async () => manifest.replace("TOKEN", "FRESH"));
+    await s.deck.playExternalOnStage({ id: "room:m1", name: "Intro", url: manifest, refreshUrl });
+    expect(refreshUrl).toHaveBeenCalledTimes(1);
+    expect(s.attachHls).toHaveBeenLastCalledWith(expect.anything(), manifest.replace("TOKEN", "FRESH"), expect.any(Function));
+    expect(s.deck.getState().stage).toBe("live");
+  });
+
+  it("a manifest that can't load leaves the stage off with an error, publishes nothing", async () => {
+    const s = hlsSetup({ fail: true });
+    await s.deck.playExternalOnStage({ id: "room:m1", name: "Intro", url: manifest });
+    expect(s.publisher.publish).not.toHaveBeenCalled();
+    expect(s.deck.getState()).toMatchObject({ stage: "off" });
+    expect(s.deck.getState().error).toMatch(/Couldn't play “Intro”/);
+  });
+
+  it("a fatal stream error mid-playback takes it off stage with the item's name", async () => {
+    const s = hlsSetup();
+    await s.deck.playExternalOnStage({ id: "room:m1", name: "Intro", url: manifest });
+    s.fatal();
+    await vi.waitFor(() => expect(s.deck.getState().error).toMatch(/“Intro” stopped/));
+    expect(s.deck.getState().stage).toBe("off");
+    expect(s.handles[0].unpublish).toHaveBeenCalled();
+  });
+
+  it("plain MP4 sources still use the element directly", async () => {
+    const s = hlsSetup();
+    await s.deck.playExternalOnStage({ id: "x", name: "Clip", url: "https://cdn/clip.mp4" });
+    expect(s.attachHls).not.toHaveBeenCalled();
+    expect(s.videos[0].src).toBe("https://cdn/clip.mp4");
   });
 });

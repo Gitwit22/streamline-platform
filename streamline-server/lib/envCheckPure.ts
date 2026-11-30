@@ -133,6 +133,21 @@ export const ENV_REQUIREMENTS: EnvRequirement[] = [
     validate: (v) => (v.trim().length >= 32 ? null : "must be at least 32 characters"),
   },
 
+  // Room stream media (routes/roomStreamMedia.ts): Settings -> HLS -> Stream media, on Cloudflare Stream
+  {
+    area: "media",
+    anyOf: ["CLOUDFLARE_ACCOUNT_ID"],
+    severity: "recommended",
+    impact: "Room stream media is off (Settings -> HLS -> Stream media shows \"not set up\").",
+    validate: (v) => (/^[a-f0-9]{32}$/i.test(v.trim()) ? null : "must be the 32-character Cloudflare account id"),
+  },
+  {
+    area: "media",
+    anyOf: ["CLOUDFLARE_STREAM_API_TOKEN"],
+    severity: "recommended",
+    impact: "Room stream media is off (needs an API token with Stream: Edit).",
+  },
+
   // Transactional email (lib/transactionalEmail.ts): guest PPV access codes + recovery,
   // password reset links and email confirmation (lib/accountEmail.ts)
   { area: "email", anyOf: ["RESEND_API_KEY"], severity: "recommended", impact: "No password reset or email confirmation links; guest access-code emails stay queued (not sent)." },
