@@ -96,6 +96,22 @@ describe("AudioMixer stream output", () => {
     expect(reaches(busGain(m, "guestBus"), programDest(m))).toBe(true);
   });
 
+  it("your own mic doesn't play back to your speakers unless you tick Monitor (regression: heard self while muted)", () => {
+    const m = new AudioMixer();
+    m.init();
+    const speakers = (m as unknown as { ctx: FakeAudioContext }).ctx.destination;
+    expect(m.getState().buses.localMicBus.outputs.monitor).toBe(false);
+    expect(reaches(busGain(m, "localMicBus"), speakers)).toBe(false);
+    // Still in the stream and the local recording.
+    expect(reaches(busGain(m, "localMicBus"), streamDest(m))).toBe(true);
+    expect(reaches(busGain(m, "localMicBus"), programDest(m))).toBe(true);
+    // Opt-in self-monitoring still works.
+    m.setOutputFlag("localMicBus", "monitor", true);
+    expect(reaches(busGain(m, "localMicBus"), speakers)).toBe(true);
+    // Music is still monitored.
+    expect(reaches(busGain(m, "musicBus"), speakers)).toBe(true);
+  });
+
   it("stream toggle routes per bus; locked buses cannot be enabled", () => {
     const m = new AudioMixer();
     m.init();

@@ -10,6 +10,7 @@ import {
 } from "../../lib/audioMixer";
 import { useLocalRecording } from "../hooks/useLocalRecording";
 import { useAudioDeck } from "../hooks/useAudioDeck";
+import MixerLevels from "./MixerLevels";
 
 // ---------------------------------------------------------------------------
 // Props
@@ -233,6 +234,9 @@ export default function AudioMixerModal({ open, onClose, canBroadcast = false, o
               </div>
             </div>
           )}
+
+          {/* Levels: is each input reaching the stream? */}
+          <MixerLevels mixer={mixer} buses={state.buses} broadcasting={broadcasting} />
 
           {/* Output header labels */}
           <div

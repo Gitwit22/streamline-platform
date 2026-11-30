@@ -65,3 +65,15 @@ export function subscribePlatformFlags(listener: () => void) {
   listeners.add(listener);
   return () => listeners.delete(listener);
 }
+
+/**
+ * The flags a server response carries, or null when it carries none.
+ * Callers publish only a non-null result: a response without platformFlags
+ * (e.g. an older room-token response) must not replace the flags already
+ * loaded with `{}`, which hid switch-gated room tools (Media, Mixer) until
+ * another request republished them.
+ */
+export function platformFlagsFromResponse(raw: unknown): PlatformFlags | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  return Object.keys(raw).length > 0 ? (raw as PlatformFlags) : null;
+}

@@ -92,7 +92,7 @@ import {
   reconnectMedia,
   tryParseLiveKitDataMessage,
 } from "../../lib/mediaRecovery";
-import { setPlatformFlagsValue } from "../../lib/platformFlagsStore";
+import { platformFlagsFromResponse, setPlatformFlagsValue } from "../../lib/platformFlagsStore";
 import { fetchDestinations, preflight, type DestinationItem } from "../../services/destinations";
 import { normalizeUiRolePresetId } from "../../lib/roles";
 import { recordingEvents } from "../../lib/recordingEvents";
@@ -2721,8 +2721,11 @@ function RoomPage() {
   const applyEntitlementsAndPlatform = (eff: any, platformFlags: any) => {
     const platform = platformFlags && typeof platformFlags === "object" ? platformFlags : {};
 
-    // Publish roomToken-provided flags to the shared store (most recent fetch wins).
-    setPlatformFlagsValue(platform as any);
+    // Publish response-provided flags to the shared store (most recent fetch
+    // wins), but only when the response actually has them: publishing `{}`
+    // hid Media / Mixer until another request republished the flags.
+    const published = platformFlagsFromResponse(platformFlags);
+    if (published) setPlatformFlagsValue(published);
 
     if (platform && Object.prototype.hasOwnProperty.call(platform, "hlsEnabled")) {
       if (typeof (platform as any).hlsEnabled === "boolean") {
@@ -3039,7 +3042,7 @@ function RoomPage() {
             }
           }
           if (data.effectiveEntitlements || data.platformFlags) {
-            applyEntitlementsAndPlatform(data.effectiveEntitlements, data.platformFlags || {});
+            applyEntitlementsAndPlatform(data.effectiveEntitlements, data.platformFlags);
           }
           if (data?.actingContext && typeof data.actingContext === "object") {
             const ownerLabel = data.actingContext.ownerDisplayName || data.actingContext.ownerEmail || null;

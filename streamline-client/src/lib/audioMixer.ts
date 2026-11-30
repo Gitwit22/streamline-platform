@@ -21,6 +21,8 @@
  *              already in the room as their own tracks (echo / doubling).
  */
 
+import { measureBlock, SILENT, UNKNOWN_PUBLISH, type LevelReading, type StreamPublishState } from "./audioLevels";
+
 // ---------------------------------------------------------------------------
 // Types
 // ---------------------------------------------------------------------------
@@ -60,6 +62,14 @@ export interface DuckingConfig {
   pollMs: number;       // analysis interval (ms)
 }
 
+export type MixerOutput = "monitor" | "program" | "stream";
+
+/** Meter readings (linear 0..1) for the Levels panel. */
+export interface MixerLevels {
+  buses: Record<BusId, LevelReading>;
+  outputs: Record<MixerOutput, LevelReading>;
+}
+
 /** Complete mixer snapshot the UI can subscribe to. */
 export interface MixerState {
   buses: Record<BusId, BusState>;
@@ -87,7 +97,11 @@ const DEFAULT_BUS_STATE: Record<BusId, BusState> = {
     muted: false,
     solo: false,
     duckingPriority: 2,
-    outputs: { monitor: true, program: true, stream: true },
+    // Monitor off: hearing your own mic back through the browser lags, can
+    // feed back through speakers, and kept playing while muted from the
+    // toolbar (the raw mic stays live under "Send mix to stream"). Tick the
+    // Monitor column to hear yourself.
+    outputs: { monitor: false, program: true, stream: true },
   },
   screenShareBus: {
     gain: 0.85,
@@ -193,6 +207,18 @@ export class AudioMixer {
   // Source connections (so we can disconnect)
   private sources = new Map<string, MediaStreamAudioSourceNode>();
 
+  // Level meters (separate from the ducking analysers so metering never
+  // changes ducking): each bus after gain/mute/ducking, each output, and
+  // each connected source before the bus fader.
+  private meterTaps = new Map<BusId, AnalyserNode>();
+  private outputTaps: Partial<Record<MixerOutput, AnalyserNode>> = {};
+  private sourceTaps = new Map<string, AnalyserNode>();
+  private meterBuffers = new WeakMap<AnalyserNode, Float32Array<ArrayBuffer>>();
+
+  // What is actually published as the host mic (reported by useMixerBroadcast).
+  private publishState: StreamPublishState = UNKNOWN_PUBLISH;
+  private publishListeners = new Set<(s: StreamPublishState) => void>();
+
   // State & listeners
   private state: MixerState;
   private listeners = new Set<MixerListener>();
@@ -230,6 +256,12 @@ export class AudioMixer {
     this.streamDest = this.ctx.createMediaStreamDestination();
     this.streamGain.connect(this.streamDest);
 
+    this.outputTaps = {
+      monitor: this.createMeterTap(this.monitorGain),
+      program: this.createMeterTap(this.programGain),
+      stream: this.createMeterTap(this.streamGain),
+    };
+
     // Create per-bus gain nodes, ducking gains, and analysers
     for (const busId of ALL_BUS_IDS) {
       const busGain = this.ctx.createGain();
@@ -263,6 +295,13 @@ export class AudioMixer {
       this.analysers.set(busId, analyser);
 
       this.duckingEnvelopes.set(busId, 0);
+
+      // Meter tap: what leaves the bus (connected in applyBusRouting, which
+      // disconnects every output of the ducking node before rewiring).
+      const meter = this.ctx.createAnalyser();
+      meter.fftSize = 1024;
+      meter.smoothingTimeConstant = 0;
+      this.meterTaps.set(busId, meter);
 
       this.applyBusRouting(busId);
     }
@@ -301,6 +340,9 @@ export class AudioMixer {
     this.gainNodes.clear();
     this.duckGains.clear();
     this.analysers.clear();
+    this.meterTaps.clear();
+    this.outputTaps = {};
+    this.sourceTaps.clear();
     this.duckingEnvelopes.clear();
     this.monitorGain = null;
     this.programGain = null;
@@ -405,15 +447,18 @@ export class AudioMixer {
     const busNode = this.gainNodes.get(busId);
     if (busNode) source.connect(busNode);
     this.sources.set(key, source);
+    this.sourceTaps.set(key, this.createMeterTap(source));
   }
 
   /** Disconnect a previously connected source by key. */
   disconnectSource(key: string): void {
     const existing = this.sources.get(key);
     if (existing) {
+      // Also disconnects this source's meter tap.
       try { existing.disconnect(); } catch { /* ok */ }
       this.sources.delete(key);
     }
+    this.sourceTaps.delete(key);
   }
 
   // -----------------------------------------------------------------------
@@ -544,6 +589,46 @@ export class AudioMixer {
   }
 
   // -----------------------------------------------------------------------
+  // Level metering (read by the mixer's Levels panel)
+  // -----------------------------------------------------------------------
+
+  /** Current levels of every bus (after gain / mute / ducking) and output. */
+  getLevels(): MixerLevels {
+    const buses = {} as Record<BusId, LevelReading>;
+    for (const busId of ALL_BUS_IDS) buses[busId] = this.readTap(this.meterTaps.get(busId));
+    return {
+      buses,
+      outputs: {
+        monitor: this.readTap(this.outputTaps.monitor),
+        program: this.readTap(this.outputTaps.program),
+        stream: this.readTap(this.outputTaps.stream),
+      },
+    };
+  }
+
+  /** Level of one connected source before its bus fader (e.g. the raw host mic). */
+  getSourceLevel(key: string): LevelReading {
+    return this.readTap(this.sourceTaps.get(key));
+  }
+
+  getStreamPublishState(): StreamPublishState {
+    return this.publishState;
+  }
+
+  /** Reported by useMixerBroadcast from the real microphone publication. */
+  setStreamPublishState(next: StreamPublishState): void {
+    const cur = this.publishState;
+    if (cur.micPublished === next.micPublished && cur.carriesMix === next.carriesMix && cur.muted === next.muted) return;
+    this.publishState = { ...next };
+    for (const fn of this.publishListeners) fn(this.publishState);
+  }
+
+  subscribeStreamPublish(fn: (s: StreamPublishState) => void): () => void {
+    this.publishListeners.add(fn);
+    return () => { this.publishListeners.delete(fn); };
+  }
+
+  // -----------------------------------------------------------------------
   // Internal helpers
   // -----------------------------------------------------------------------
 
@@ -584,6 +669,9 @@ export class AudioMixer {
     // Disconnect duckGain from outputs (busGain→duckGain connection is permanent)
     try { duckNode.disconnect(); } catch { /* nothing connected yet */ }
 
+    const meter = this.meterTaps.get(busId);
+    if (meter) duckNode.connect(meter);
+
     const flags = this.state.buses[busId].outputs;
     if (flags.monitor && this.monitorGain) duckNode.connect(this.monitorGain);
     if (flags.program && this.programGain) duckNode.connect(this.programGain);
@@ -604,6 +692,25 @@ export class AudioMixer {
       clearInterval(this.duckingTimer);
       this.duckingTimer = null;
     }
+  }
+
+  private createMeterTap(node: AudioNode): AnalyserNode {
+    const tap = this.ctx!.createAnalyser();
+    tap.fftSize = 1024;
+    tap.smoothingTimeConstant = 0;
+    node.connect(tap);
+    return tap;
+  }
+
+  private readTap(tap: AnalyserNode | undefined): LevelReading {
+    if (!tap || !this.ctx) return SILENT;
+    let buf = this.meterBuffers.get(tap);
+    if (!buf) {
+      buf = new Float32Array(tap.fftSize);
+      this.meterBuffers.set(tap, buf);
+    }
+    tap.getFloatTimeDomainData(buf);
+    return measureBlock(buf);
   }
 
   /** Measure RMS level for a bus via its analyser node. */
