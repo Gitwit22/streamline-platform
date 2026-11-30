@@ -17,6 +17,7 @@ import { firestore, auth } from "../../firebaseAdmin";
 import { deleteFile, deletePrefix, isR2Configured } from "../storageClient";
 import { isKeySafeId, roomAttachmentPrefix } from "../chatAttachmentsPure";
 import { brandAssetPrefix, isKeySafeOwnerId } from "../brandAssetsPure";
+import { purgeOwnerRoomStreamMedia } from "../../services/roomStreamMedia";
 
 const BATCH = 300;
 const PREFIX_BATCH = 5000;
@@ -95,6 +96,9 @@ export async function purgeUserOwnedData(uid: string): Promise<UserDataPurgeResu
 
   await step("savedEmbeds", () => deleteQueryDocs(firestore.collection("savedEmbeds").where("ownerId", "==", uid)));
   await step("brandKits", () => deleteQueryDocs(firestore.collection("brandKits").where("ownerId", "==", uid)));
+  // Room stream media (Cloudflare Stream videos + records). Throws while
+  // Stream isn't configured and videos remain -> step fails and is retried.
+  await step("roomStreamMedia", () => purgeOwnerRoomStreamMedia(uid));
   // Uploaded brand images (logos / backgrounds) in R2.
   await step("brand_assets_prefix", async () => {
     if (!isR2Configured() || !isKeySafeOwnerId(uid)) return { deleted: 0, more: false };

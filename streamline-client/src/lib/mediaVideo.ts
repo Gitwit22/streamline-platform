@@ -48,6 +48,8 @@ export type VideoDeckState = {
   videos: VideoItem[];
   /** The video on stage (or starting). */
   currentId: string | null;
+  /** Name of what's on stage (also for items outside the list, e.g. room media). */
+  stageName: string | null;
   stage: StageStatus;
   playing: boolean;
   position: number;
@@ -173,7 +175,54 @@ export type VideoDeckDeps = {
   captureStream?: (el: HTMLVideoElement) => MediaStream | null;
   createObjectUrl?: (f: File) => string;
   revokeObjectUrl?: (u: string) => void;
+  /** Plays an HLS manifest in the element where the browser can't natively (default: hls.js, loaded on demand). */
+  attachHls?: (el: HTMLVideoElement, url: string, onFatal: () => void) => Promise<HlsHandle>;
 };
+
+export type HlsHandle = { destroy: () => void };
+
+/** A video to put on stage that isn't in the saved list (e.g. a room's stream media). */
+export type StageSource = {
+  id: string;
+  name: string;
+  url: string;
+  volume?: number;
+  /** Fresh URL when the first one fails (signed URLs expire). */
+  refreshUrl?: () => Promise<string | null>;
+};
+
+export function isHlsUrl(url: string): boolean {
+  return /\.m3u8(\?|#|$)/i.test(url);
+}
+
+/** Stage output is at most 1080p: never fetch a bigger HLS rendition than that. */
+const HLS_MAX_HEIGHT = 1080;
+
+async function attachHlsJs(el: HTMLVideoElement, url: string, onFatal: () => void): Promise<HlsHandle> {
+  const { default: Hls } = await import("hls.js");
+  if (!Hls.isSupported()) throw new Error("hls_unsupported");
+  const hls = new Hls({ enableWorker: true, maxBufferLength: 30 });
+  let ready = false;
+  await new Promise<void>((resolve, reject) => {
+    hls.on(Hls.Events.MANIFEST_PARSED, () => {
+      let cap = -1;
+      hls.levels.forEach((l, i) => {
+        if ((l.height || 0) <= HLS_MAX_HEIGHT) cap = i;
+      });
+      if (cap >= 0) hls.autoLevelCapping = cap;
+      ready = true;
+      resolve();
+    });
+    hls.on(Hls.Events.ERROR, (_e, data) => {
+      if (!data.fatal) return;
+      if (!ready) reject(new Error(String(data.type || "hls_error")));
+      else onFatal();
+    });
+    hls.loadSource(url);
+    hls.attachMedia(el);
+  });
+  return { destroy: () => hls.destroy() };
+}
 
 export class VideoDeck {
   private state: VideoDeckState = {
@@ -181,6 +230,7 @@ export class VideoDeck {
     persistError: null,
     videos: [],
     currentId: null,
+    stageName: null,
     stage: "off",
     playing: false,
     position: 0,
@@ -201,6 +251,7 @@ export class VideoDeck {
   private elCtx: AudioContext | null = null;
   private gain: GainNode | null = null;
   private dest: MediaStreamAudioDestinationNode | null = null;
+  private hls: HlsHandle | null = null;
 
   private files = new Map<string, File>();
   private blobUrls = new Map<string, string>();
@@ -212,6 +263,7 @@ export class VideoDeck {
   private captureStream: (el: HTMLVideoElement) => MediaStream | null;
   private createObjectUrl: (f: File) => string;
   private revokeObjectUrl: (u: string) => void;
+  private attachHls: (el: HTMLVideoElement, url: string, onFatal: () => void) => Promise<HlsHandle>;
 
   constructor(
     private mixer: MixerLike,
@@ -223,6 +275,7 @@ export class VideoDeck {
     this.captureStream = deps.captureStream ?? captureStreamOf;
     this.createObjectUrl = deps.createObjectUrl ?? ((f) => URL.createObjectURL(f));
     this.revokeObjectUrl = deps.revokeObjectUrl ?? ((u) => URL.revokeObjectURL(u));
+    this.attachHls = deps.attachHls ?? attachHlsJs;
   }
 
   // -------------------------------------------------------------------------
@@ -450,6 +503,7 @@ export class VideoDeck {
 
     // An element can only be wired into one AudioContext: replace it if the context changed.
     if (this.el) {
+      this.destroyHls();
       this.el.pause();
       this.el.remove();
     }
@@ -485,6 +539,31 @@ export class VideoDeck {
       this.set({ error: `“${item.name}” isn't available. It may have been deleted from your library.` });
       return;
     }
+    const assetId = item.assetId;
+    await this.startStage({
+      id,
+      name: item.name,
+      url: item.url,
+      volume: item.volume,
+      // Signed library URLs expire: one retry with a fresh one (not for local files).
+      refreshUrl:
+        assetId && !this.blobUrls.has(id)
+          ? async () => {
+              const fresh = await this.persistence.resolveUrl(assetId).catch(() => null);
+              if (fresh) this.updateItem(id, { url: fresh });
+              return fresh;
+            }
+          : undefined,
+    });
+  }
+
+  /** Puts a video that isn't in the list on stage (e.g. the room's stream media). */
+  async playExternalOnStage(src: StageSource): Promise<void> {
+    await this.startStage(src);
+  }
+
+  private async startStage(src: StageSource): Promise<void> {
+    const { id } = src;
     const publisher = this.publisher;
     if (!publisher) {
       this.set({ error: "Join the room to play videos on stage." });
@@ -504,18 +583,17 @@ export class VideoDeck {
 
     const token = ++this.session;
     const stale = () => token !== this.session;
-    this.set({ currentId: id, stage: "starting", playing: false, position: 0, duration: 0, error: null, preview: null });
-    this.gain.gain.value = item.volume;
+    this.set({ currentId: id, stageName: src.name, stage: "starting", playing: false, position: 0, duration: 0, error: null, preview: null });
+    this.gain.gain.value = typeof src.volume === "number" ? src.volume : 1;
     el.loop = this.state.loop;
 
-    // 1) Start playback (one retry with a fresh URL: signed library URLs expire).
-    let started = await this.tryPlay(el, item.url);
+    // 1) Start playback (one retry with a fresh URL when the source offers one).
+    let started = await this.tryPlay(el, src.url);
     if (stale()) return;
-    if (started === "failed" && item.assetId && !this.blobUrls.has(id)) {
-      const fresh = await this.persistence.resolveUrl(item.assetId).catch(() => null);
+    if (started === "failed" && src.refreshUrl) {
+      const fresh = await src.refreshUrl().catch(() => null);
       if (stale()) return;
       if (fresh) {
-        this.updateItem(id, { url: fresh });
         started = await this.tryPlay(el, fresh);
         if (stale()) return;
       }
@@ -524,7 +602,7 @@ export class VideoDeck {
       this.resetStage(
         started === "blocked"
           ? "Your browser blocked playback. Click play again to start the video."
-          : `Couldn't play “${item.name}”. The file may be unsupported or unavailable.`,
+          : `Couldn't play “${src.name}”. The file may be unsupported or unavailable.`,
       );
       return;
     }
@@ -540,7 +618,7 @@ export class VideoDeck {
       el.pause();
       this.resetStage(
         captured
-          ? `“${item.name}” has no picture to show.`
+          ? `“${src.name}” has no picture to show.`
           : "This browser can't put a video on stage. Use Chrome, Edge or Firefox.",
       );
       return;
@@ -583,7 +661,20 @@ export class VideoDeck {
   }
 
   private async tryPlay(el: HTMLVideoElement, url: string): Promise<"ok" | "blocked" | "failed"> {
-    el.src = url;
+    this.destroyHls();
+    if (isHlsUrl(url) && !el.canPlayType("application/vnd.apple.mpegurl")) {
+      try {
+        const session = this.session;
+        this.hls = await this.attachHls(el, url, () => {
+          if (session === this.session) this.onElementError();
+        });
+      } catch {
+        this.destroyHls();
+        return "failed";
+      }
+    } else {
+      el.src = url;
+    }
     try {
       el.currentTime = 0;
     } catch {
@@ -600,7 +691,18 @@ export class VideoDeck {
   }
 
   private resetStage(error: string | null) {
-    this.set({ stage: "off", playing: false, currentId: null, position: 0, duration: 0, preview: null, error });
+    this.destroyHls();
+    this.set({ stage: "off", playing: false, currentId: null, stageName: null, position: 0, duration: 0, preview: null, error });
+  }
+
+  private destroyHls() {
+    if (!this.hls) return;
+    try {
+      this.hls.destroy();
+    } catch {
+      // already torn down
+    }
+    this.hls = null;
   }
 
   /** Pause / resume the video on stage (the picture holds its last frame while paused). */
@@ -633,6 +735,7 @@ export class VideoDeck {
     const handle = this.handle;
     this.handle = null;
     if (this.el) {
+      this.destroyHls();
       this.el.pause();
       // Release the file so the browser stops buffering it.
       this.el.removeAttribute("src");
@@ -660,8 +763,8 @@ export class VideoDeck {
   private onElementError() {
     // Load failures while starting are handled by playOnStage (play() rejects).
     if (this.state.stage !== "live") return;
-    const item = this.state.currentId ? this.find(this.state.currentId) : null;
-    void this.stop().then(() => this.set({ error: item ? `“${item.name}” stopped: the file couldn't be played.` : "The video stopped." }));
+    const name = this.state.stageName || (this.state.currentId ? this.find(this.state.currentId)?.name : null) || null;
+    void this.stop().then(() => this.set({ error: name ? `“${name}” stopped: the file couldn't be played.` : "The video stopped." }));
   }
 
   /** Our tracks were removed by something else (control bar, host controls, disconnect). */

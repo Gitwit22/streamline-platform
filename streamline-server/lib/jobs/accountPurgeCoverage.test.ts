@@ -22,6 +22,7 @@ test("account purge covers every user-owned collection", () => {
     "savedEmbeds",
     "brandKits",
     "brandAssetPrefix(uid)", // uploaded logos / backgrounds in R2
+    "purgeOwnerRoomStreamMedia(uid)", // room stream media (Cloudflare Stream)
     "audioDecks",
     "mediaVideoDecks",
     "collaboratorRelationships",

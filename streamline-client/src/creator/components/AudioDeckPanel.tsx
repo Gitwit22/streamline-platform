@@ -5,6 +5,7 @@ import { DECK_LIMITS, isAudioFile, type DeckItem, type DeckList, type LoopMode }
 import { VIDEO_LIMITS, isVideoFile, type VideoItem } from "../../lib/mediaVideo";
 import { assetsApi, type MediaAsset } from "../../lib/editingApi";
 import { getMixer } from "../../lib/mixerInstance";
+import RoomMediaStageSection from "./RoomMediaStageSection";
 
 function fmt(sec: number): string {
   if (!Number.isFinite(sec) || sec < 0) sec = 0;
@@ -34,10 +35,15 @@ export default function AudioDeckPanel({
   open,
   onClose,
   onOpenMixer,
+  roomId,
+  roomAccessToken,
 }: {
   open: boolean;
   onClose: () => void;
   onOpenMixer?: () => void;
+  /** This room, for its stream media (Settings -> HLS -> Stream media). */
+  roomId?: string;
+  roomAccessToken?: string;
 }) {
   const { deck, state } = useAudioDeck();
   const broadcasting = useBroadcasting();
@@ -115,7 +121,7 @@ export default function AudioDeckPanel({
       {notice && <div style={warnBox}>{notice}</div>}
       {!state.loaded && <div style={muted}>Loading your audio…</div>}
 
-      <VideoSection onNotice={setNotice} />
+      <VideoSection onNotice={setNotice} roomId={roomId} roomAccessToken={roomAccessToken} />
 
       {/* ---- Now playing ---- */}
       <section style={section}>
@@ -285,7 +291,15 @@ function StagePreview({ stream }: { stream: MediaStream | null }) {
  * Stage videos: play one on stage for guests and every output (published as
  * the host's screen share by MediaVideoBridge).
  */
-function VideoSection({ onNotice }: { onNotice: (msg: string | null) => void }) {
+function VideoSection({
+  onNotice,
+  roomId,
+  roomAccessToken,
+}: {
+  onNotice: (msg: string | null) => void;
+  roomId?: string;
+  roomAccessToken?: string;
+}) {
   const { deck, state } = useVideoDeck();
   const [picker, setPicker] = useState(false);
   const [dropOver, setDropOver] = useState(false);
@@ -330,7 +344,7 @@ function VideoSection({ onNotice }: { onNotice: (msg: string | null) => void }) 
           {state.stage === "live" && <StagePreview stream={state.preview} />}
           <div style={{ ...ellipsis, fontSize: 12, color: "#fecaca", fontWeight: 700 }}>
             {starting ? "Starting… " : "● On stage: "}
-            {current?.name || ""}
+            {current?.name || state.stageName || ""}
           </div>
           <input
             type="range"
@@ -368,6 +382,10 @@ function VideoSection({ onNotice }: { onNotice: (msg: string | null) => void }) 
         <input type="checkbox" checked={state.loop} onChange={(e) => deck.setLoop(e.target.checked)} />
         Loop the video (otherwise it leaves the stage when it ends)
       </label>
+
+      {roomId && roomAccessToken && (
+        <RoomMediaStageSection roomId={roomId} roomAccessToken={roomAccessToken} deck={deck} state={state} />
+      )}
 
       <div
         data-testid="videos-drop"

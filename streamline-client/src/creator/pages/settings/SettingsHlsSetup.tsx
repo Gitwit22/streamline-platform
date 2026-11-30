@@ -4,6 +4,7 @@ import { S } from "../SettingsBilling.styles";
 import { apiFetchAuth } from "../../../lib/api";
 import { useEffectiveEntitlements } from "../../../hooks/useEffectiveEntitlements";
 import HlsBrandingEditor from "../../components/HlsBrandingEditor";
+import RoomStreamMediaManager from "../../components/RoomStreamMediaManager";
 
 type SavedEmbed = {
   embedId: string;
@@ -556,6 +557,14 @@ export default function SettingsHlsSetup({
             </div>
           )}
         </div>
+
+        {/* D) Stream media: videos for this channel's room only (Cloudflare Stream) */}
+        {selectedEmbed && selectedEmbed.roomId && (
+          <div style={panelStyle} data-testid="hls-stream-media-panel">
+            <div style={{ fontWeight: 800, color: "#e5e7eb", marginBottom: 10 }}>Stream media</div>
+            <RoomStreamMediaManager key={selectedEmbed.roomId} roomId={selectedEmbed.roomId} roomLabel={selectedEmbed.label} />
+          </div>
+        )}
       </div>
 
       {/* Right column: Saved Embeds list */}
